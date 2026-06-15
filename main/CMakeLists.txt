@@ -455,8 +455,8 @@ elseif(CONFIG_BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_LCD_1_54)
 elseif(CONFIG_BOARD_TYPE_WAVESHARE_ESP32_S3_LCD_0_85)
     set(MANUFACTURER "waveshare")
     set(BOARD_TYPE "esp32-s3-lcd-0.85")
-    set(BUILTIN_TEXT_FONT font_puhui_basic_16_4)
-    set(BUILTIN_ICON_FONT font_awesome_16_4)
+    set(BUILTIN_TEXT_FONT font_puhui_basic_14_1)
+    set(BUILTIN_ICON_FONT font_awesome_14_1)
     set(DEFAULT_EMOJI_COLLECTION twemoji_32)
 elseif(CONFIG_BOARD_TYPE_WAVESHARE_ESP32_C6_LCD_1_69)
     set(MANUFACTURER "waveshare")
@@ -860,8 +860,9 @@ else()
     list(APPEND SOURCES "audio/processors/no_audio_processor.cc")
 endif()
 if(CONFIG_IDF_TARGET_ESP32S3 OR CONFIG_IDF_TARGET_ESP32P4)
-    list(APPEND SOURCES "audio/wake_words/afe_wake_word.cc")
-    list(APPEND SOURCES "audio/wake_words/custom_wake_word.cc")
+    list(APPEND SOURCES "audio/wake_words/afe_wake_word.cc"
+                        "audio/wake_words/custom_wake_word.cc"
+                        "ctype_compat.c")
 else()
     list(APPEND SOURCES "audio/wake_words/esp_wake_word.cc")
 endif()
@@ -993,17 +994,18 @@ if(CONFIG_IDF_TARGET_ESP32)
                              )
 endif()
 
-# Include EspVideo if target is ESP32S3 or ESP32P4
-if(CONFIG_IDF_TARGET_ESP32S3 OR CONFIG_IDF_TARGET_ESP32P4)
-    list(APPEND SOURCES "boards/common/esp_video.cc"
-                        "boards/common/rndis_board.cc"
-                        )
+# Include EspVideo if target is ESP32P4
+if(CONFIG_IDF_TARGET_ESP32P4)
+    list(APPEND SOURCES "boards/common/esp_video.cc")
 endif()
 
-# Include Esp32Camera if target is ESP32S3
-if(CONFIG_IDF_TARGET_ESP32S3)
-    list(APPEND SOURCES "boards/common/esp32_camera.cc")
+# Include rndis_board if target is ESP32P4
+if(CONFIG_IDF_TARGET_ESP32P4)
+    list(APPEND SOURCES "boards/common/rndis_board.cc")
 endif()
+
+# Include Esp32Camera if target is ESP32S3 and component is available
+# (removed because esp32-camera is missing from idf_component.yml and esp32-s3-zero doesn't use it)
 
 set(MAIN_PRIV_REQUIRES_EXTRA "")
 if(CONFIG_BOARD_TYPE_ESP_VOCAT)
@@ -1026,7 +1028,9 @@ idf_component_register(SRCS ${SOURCES}
                         esp_driver_spi
                         esp_driver_i2c
                         esp_driver_i2s
+                        esp_driver_ledc
                         esp_driver_jpeg
+                        mbedtls
                         esp_driver_ppa
                         esp_app_format
                         app_update

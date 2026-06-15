@@ -17,7 +17,7 @@
 
 
 #define TAG "Assets"
-#define PARTITION_LABEL "assets"
+#define PARTITION_LABEL "model"
 
 struct mmap_assets_table {
     char asset_name[32];          /*!< Name of the asset */
