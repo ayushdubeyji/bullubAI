@@ -1,0 +1,17 @@
+ESP-ROM:esp32s3-20210327
+Build:Mar 27 2021
+rst:0x15 (USB_UART_CHIP_RESET),boot:0x8 (SPI_FAST_FLASH_BOOT)
+Saved PC:0x403860de
+SPIWP:0xee
+mode:DIO, clock div:2
+load:0x3fce2820,len:0xcc
+load:0x403c8700,len:0xb4c
+load:0x403cb700,len:0x2bbc
+entry 0x403c88c4
+E (320) Expression_op: emote_set_icon_image(164): Not found:"icon_speaker"
+E (420) Expression_op: emote_set_icon_image(164): Not found:"icon_tips"
+E (2800) Expression_op: emote_set_icon_image(164): Not found:"icon_tips"
+E (4820) Expression_op: emote_set_icon_image(164): Not found:"icon_tips"
+E spi_master: DMA TX underflow detected
+E (4850) lcd_panel.io.spi: panel_io_spi_tx_param(221): recycle spi transactions failed
+E (4850) gc9a01: panel_gc9a01_draw_bitmap(288): send command failed

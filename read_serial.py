@@ -3,8 +3,8 @@ import time
 import sys
 
 try:
-    ser = serial.Serial('COM12', 115200, timeout=1)
-    print("Opened COM12")
+    ser = serial.Serial('COM3', 115200, timeout=1)
+    print("Opened COM3")
     end_time = time.time() + 15
     with open("serial_log.txt", "w", encoding="utf-8") as f:
         while time.time() < end_time:
@@ -15,6 +15,6 @@ try:
                 f.write(decoded)
                 f.flush()
     ser.close()
-    print("\nClosed COM12")
+    print("\nClosed COM3")
 except Exception as e:
     print(f"Error: {e}")

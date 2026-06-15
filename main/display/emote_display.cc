@@ -82,7 +82,7 @@ static emote_handle_t InitializeEmote(const esp_lcd_panel_handle_t panel, const 
         .flags = {
             .swap = true,
             .double_buffer = true,
-            .buff_dma = false,
+            .buff_dma = true,
         },
         .gfx_emote = {
             .h_res = width,
