@@ -5,7 +5,7 @@
 #include <driver/spi_master.h>
 
 #define AUDIO_INPUT_SAMPLE_RATE 16000
-#define AUDIO_OUTPUT_SAMPLE_RATE 16000
+#define AUDIO_OUTPUT_SAMPLE_RATE 24000
 
 // DAC
 #define AUDIO_I2S_GPIO_BCLK GPIO_NUM_1

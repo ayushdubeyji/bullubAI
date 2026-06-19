@@ -1,6 +1,6 @@
 #include "wifi_board.h"
 #include "codecs/no_audio_codec.h"
-#include "display/emote_display.h"
+#include "display/lcd_display.h"
 #include "application.h"
 #include "button.h"
 #include "config.h"
@@ -11,13 +11,32 @@
 #include <esp_lcd_gc9a01.h>
 #include "assets/lang_config.h"
 #include "driver/gpio.h"
+#include <wifi_manager.h>
 
 #define TAG "custom_board"
+
+#define BOOT_BUTTON_PIN GPIO_NUM_18
 
 class CustomBoard : public WifiBoard {
 private:
     Display* display_ = nullptr;
     AudioCodec* audio_codec_ = nullptr;
+    Button boot_button_;
+
+    void InitializeButtons() {
+        // Force GPIO 18 to pull-up mode to ensure button responsiveness
+        gpio_set_pull_mode(BOOT_BUTTON_PIN, GPIO_PULLUP_ONLY);
+        
+        boot_button_.OnClick([this]() {
+            auto& app = Application::GetInstance();
+            if (app.GetDeviceState() == kDeviceStateStarting && !WifiManager::GetInstance().IsConnected()) {
+                this->EnterWifiConfigMode();
+            } else {
+                ESP_LOGI(TAG, "Toggle Chat Button Clicked");
+                app.ToggleChatState();
+            }
+        });
+    }
 
     void InitializeSpi() {
         spi_bus_config_t buscfg = {};
@@ -55,15 +74,15 @@ private:
         esp_lcd_panel_invert_color(panel, DISPLAY_INVERT_COLOR);
         esp_lcd_panel_swap_xy(panel, DISPLAY_SWAP_XY);
         esp_lcd_panel_mirror(panel, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y);
-        esp_lcd_panel_disp_on_off(panel, true);
 
-        display_ = new emote::EmoteDisplay(panel, panel_io, DISPLAY_WIDTH, DISPLAY_HEIGHT);
+        display_ = new SpiLcdDisplay(panel_io, panel, DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_OFFSET_X, DISPLAY_OFFSET_Y, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY);
     }
 
 public:
-    CustomBoard() {
+    CustomBoard() : boot_button_(BOOT_BUTTON_PIN) {
         InitializeSpi();
         InitializeLcdDisplay();
+        InitializeButtons();
         
         audio_codec_ = new NoAudioCodecSimplex(
             AUDIO_INPUT_SAMPLE_RATE, 

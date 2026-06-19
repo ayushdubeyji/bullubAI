@@ -4,6 +4,7 @@
 #include <string.h>
 #include <stdbool.h>
 #include <esp_log.h>
+#include <esp_heap_caps.h>
 
 #define TAG "GIF"
 
@@ -121,15 +122,18 @@ static gd_GIF * gif_open(gd_GIF * gif_base)
         ESP_LOGW(TAG, "Image dimensions are too large");
         goto fail;
     } 
-    gif = lv_malloc(sizeof(gd_GIF) + 5 * width * height + LZW_CACHE_SIZE);
+    gif = (gd_GIF*)heap_caps_malloc(sizeof(gd_GIF) + 5 * width * height + LZW_CACHE_SIZE, MALLOC_CAP_SPIRAM);
 #else
     if(0 == (INT_MAX - sizeof(gd_GIF)) / width / height / 5){
         ESP_LOGW(TAG, "Image dimensions are too large");
         goto fail;
     } 
-    gif = lv_malloc(sizeof(gd_GIF) + 5 * width * height);
+    gif = (gd_GIF*)heap_caps_malloc(sizeof(gd_GIF) + 5 * width * height, MALLOC_CAP_SPIRAM);
 #endif
-    if(!gif) goto fail;
+    if(!gif) {
+        ESP_LOGE(TAG, "Failed to allocate GIF buffer in PSRAM");
+        goto fail;
+    }
     memcpy(gif, gif_base, sizeof(gd_GIF));
     gif->width  = width;
     gif->height = height;
@@ -817,5 +821,5 @@ static void f_gif_close(gd_GIF * gif)
     if(gif->is_file) {
         lv_fs_close(&gif->fd);
     }
+    heap_caps_free(gif);
 }
-

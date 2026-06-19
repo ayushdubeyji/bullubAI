@@ -325,7 +325,7 @@ void Application::ActivationTask() {
     ota_ = std::make_unique<Ota>();
 
     // Check for new assets version
-    CheckAssetsVersion();
+    // CheckAssetsVersion(); // Disabled by user request
 
     // Check for new firmware version
     CheckNewVersion();
@@ -704,8 +704,11 @@ void Application::HandleToggleChatEvent() {
         }
         SetListeningMode(mode);
     } else if (state == kDeviceStateSpeaking) {
+        // Stop speaking and let it listen to me
         AbortSpeaking(kAbortReasonNone);
-    } else if (state == kDeviceStateListening) {
+        SetListeningMode(GetDefaultListeningMode());
+    } else if (state == kDeviceStateListening || state == kDeviceStateConnecting) {
+        // Stop the conversation entirely and return to idle
         protocol_->CloseAudioChannel();
     }
 }
@@ -877,12 +880,12 @@ void Application::HandleStateChangedEvent() {
             break;
         case kDeviceStateConnecting:
             display->SetStatus(Lang::Strings::CONNECTING);
-            display->SetEmotion("neutral");
+            display->SetEmotion("connecting");
             display->SetChatMessage("system", "");
             break;
         case kDeviceStateListening:
             display->SetStatus(Lang::Strings::LISTENING);
-            display->SetEmotion("neutral");
+            display->SetEmotion("listening");
 
             // Make sure the audio processor is running
             if (play_popup_on_listening_ || !audio_service_.IsAudioProcessorRunning()) {
@@ -953,7 +956,7 @@ void Application::SetListeningMode(ListeningMode mode) {
 }
 
 ListeningMode Application::GetDefaultListeningMode() const {
-    return aec_mode_ == kAecOff ? kListeningModeAutoStop : kListeningModeRealtime;
+    return kListeningModeRealtime;
 }
 
 void Application::Reboot() {

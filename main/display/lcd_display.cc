@@ -3,6 +3,7 @@
 #include "settings.h"
 #include "lvgl_theme.h"
 #include "assets/lang_config.h"
+#include "watch_face.h"
 
 #include <vector>
 #include <algorithm>
@@ -12,9 +13,15 @@
 #include <esp_lvgl_port.h>
 #include <esp_psram.h>
 #include <cstring>
+#include <sys/time.h>
 #include <src/misc/cache/lv_cache.h>
 
 #include "board.h"
+
+extern "C" {
+    extern const uint8_t _binary_baba_ezgif_com_optimize_gif_start[] asm("_binary_baba_ezgif_com_optimize_gif_start");
+    extern const uint8_t _binary_baba_ezgif_com_optimize_gif_end[] asm("_binary_baba_ezgif_com_optimize_gif_end");
+}
 
 #define TAG "LcdDisplay"
 
@@ -482,6 +489,8 @@ void LcdDisplay::SetupUI() {
     // We'll create chat messages dynamically in SetChatMessage
     chat_message_label_ = nullptr;
 
+    watch_face_ = new WatchFace(screen, std::min(width_, height_));
+
     low_battery_popup_ = lv_obj_create(screen);
     lv_obj_set_scrollbar_mode(low_battery_popup_, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_size(low_battery_popup_, LV_HOR_RES * 0.9, text_font->line_height * 2);
@@ -837,6 +846,59 @@ void LcdDisplay::SetupUI() {
     lv_obj_set_style_bg_color(container_, lvgl_theme->background_color(), 0);
     lv_obj_set_style_border_color(container_, lvgl_theme->border_color(), 0);
 
+    // ── Chat background: custom animated GIF ──
+    chat_bg_obj_ = lv_img_create(screen);
+    lv_obj_set_size(chat_bg_obj_, LV_HOR_RES, LV_VER_RES);
+    lv_obj_set_pos(chat_bg_obj_, 0, 0);
+    lv_obj_center(chat_bg_obj_);
+    
+    // Disable antialiasing to prevent massive CPU load
+    lv_image_set_antialias(chat_bg_obj_, true);
+    
+    lv_image_dsc_t raw_dsc;
+    memset(&raw_dsc, 0, sizeof(raw_dsc));
+    raw_dsc.data = _binary_baba_ezgif_com_optimize_gif_start;
+    raw_dsc.data_size = _binary_baba_ezgif_com_optimize_gif_end - _binary_baba_ezgif_com_optimize_gif_start;
+    background_gif_controller_ = std::make_unique<LvglGif>(&raw_dsc);
+    
+    if (background_gif_controller_->IsLoaded()) {
+        background_gif_controller_->SetFrameCallback([this]() {
+            lv_image_set_src(chat_bg_obj_, background_gif_controller_->image_dsc());
+        });
+        lv_image_set_src(chat_bg_obj_, background_gif_controller_->image_dsc());
+        
+        // Scale GIF to fill screen perfectly (Cover logic)
+        uint16_t gif_w = background_gif_controller_->width();
+        uint16_t gif_h = background_gif_controller_->height();
+        if (gif_w > 0 && gif_h > 0) {
+            uint16_t zoom_w = (LV_HOR_RES * 256) / gif_w;
+            uint16_t zoom_h = (LV_VER_RES * 256) / gif_h;
+            uint16_t final_zoom = std::max(zoom_w, zoom_h);
+            
+            // If it's very close to native resolution, force 256 to avoid slow software scaling
+            if (final_zoom >= 240 && final_zoom <= 270) {
+                final_zoom = 256;
+            }
+            lv_image_set_scale(chat_bg_obj_, final_zoom);
+        }
+        background_gif_controller_->Start();
+    }
+    lv_obj_add_flag(chat_bg_obj_, LV_OBJ_FLAG_HIDDEN);  // hidden until conversation
+
+    // ── Glow effect layer: transparent center, glowing border ring at edges ──
+    glow_obj_ = lv_obj_create(screen);
+    lv_obj_set_size(glow_obj_, LV_HOR_RES, LV_VER_RES);
+    lv_obj_center(glow_obj_);
+    lv_obj_set_style_radius(glow_obj_, LV_RADIUS_CIRCLE, 0);  // circular clip
+    lv_obj_set_style_bg_opa(glow_obj_, LV_OPA_TRANSP, 0);     // fully transparent center
+    lv_obj_set_style_border_width(glow_obj_, 22, 0);           // thick ring at screen edge
+    lv_obj_set_style_border_color(glow_obj_, lv_color_white(), 0);
+    lv_obj_set_style_border_opa(glow_obj_, LV_OPA_TRANSP, 0); // hidden initially
+    lv_obj_set_style_pad_all(glow_obj_, 0, 0);
+    lv_obj_remove_flag(glow_obj_, LV_OBJ_FLAG_CLICKABLE);      // pass clicks through
+    lv_obj_remove_flag(glow_obj_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(glow_obj_, LV_OBJ_FLAG_HIDDEN);
+
     /* Bottom layer: emoji_box_ - centered display */
     emoji_box_ = lv_obj_create(screen);
     lv_obj_set_size(emoji_box_, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
@@ -844,11 +906,13 @@ void LcdDisplay::SetupUI() {
     lv_obj_set_style_pad_all(emoji_box_, 0, 0);
     lv_obj_set_style_border_width(emoji_box_, 0, 0);
     lv_obj_align(emoji_box_, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_add_flag(emoji_box_, LV_OBJ_FLAG_HIDDEN);
 
     emoji_label_ = lv_label_create(emoji_box_);
     lv_obj_set_style_text_font(emoji_label_, large_icon_font, 0);
     lv_obj_set_style_text_color(emoji_label_, lvgl_theme->text_color(), 0);
     lv_label_set_text(emoji_label_, FONT_AWESOME_MICROCHIP_AI);
+    lv_obj_add_flag(emoji_label_, LV_OBJ_FLAG_HIDDEN);
 
     emoji_image_ = lv_img_create(emoji_box_);
     lv_obj_center(emoji_image_);
@@ -968,14 +1032,14 @@ void LcdDisplay::SetupUI() {
     bottom_bar_ = lv_obj_create(screen);
     lv_obj_set_size(bottom_bar_, LV_HOR_RES * 0.8, text_font->line_height + lvgl_theme->spacing(8));
     lv_obj_set_style_radius(bottom_bar_, 0, 0);
-    lv_obj_set_style_bg_color(bottom_bar_, lvgl_theme->background_color(), 0);
+    lv_obj_set_style_bg_opa(bottom_bar_, LV_OPA_TRANSP, 0);
     lv_obj_set_style_text_color(bottom_bar_, lvgl_theme->text_color(), 0);
     lv_obj_set_style_pad_all(bottom_bar_, 0, 0);
     lv_obj_set_style_pad_left(bottom_bar_, lvgl_theme->spacing(4), 0);
     lv_obj_set_style_pad_right(bottom_bar_, lvgl_theme->spacing(4), 0);
     lv_obj_set_style_border_width(bottom_bar_, 0, 0);
     lv_obj_set_scrollbar_mode(bottom_bar_, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_align(bottom_bar_, LV_ALIGN_BOTTOM_MID, 0, -35);
+    lv_obj_align(bottom_bar_, LV_ALIGN_BOTTOM_MID, 0, -60); // Move towards center
 
     /* chat_message_label_ placed in bottom_bar_, single-line horizontal scroll */
     chat_message_label_ = lv_label_create(bottom_bar_);
@@ -983,7 +1047,11 @@ void LcdDisplay::SetupUI() {
     lv_obj_set_width(chat_message_label_, LV_HOR_RES * 0.8 - lvgl_theme->spacing(8));
     lv_label_set_long_mode(chat_message_label_, LV_LABEL_LONG_SCROLL_CIRCULAR);
     lv_obj_set_style_text_align(chat_message_label_, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_color(chat_message_label_, lvgl_theme->text_color(), 0);
+    lv_obj_set_style_text_color(chat_message_label_, lv_color_black(), 0);
+    
+    // Make text bigger (1.5x)
+    lv_obj_set_style_transform_scale(chat_message_label_, 384, 0); 
+
     lv_obj_align(chat_message_label_, LV_ALIGN_CENTER, 0, 0);
 
     // Start scrolling after a delay (short text won't scroll)
@@ -995,6 +1063,11 @@ void LcdDisplay::SetupUI() {
     lv_obj_set_style_anim_duration(chat_message_label_, lv_anim_speed_clamped(60, 300, 60000), LV_PART_MAIN);
     lv_obj_add_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);  // Hide until there is content
 #endif
+
+    watch_face_ = new WatchFace(screen, std::min(width_, height_));
+    if (watch_face_) {
+        watch_face_->Show();
+    }
 
     low_battery_popup_ = lv_obj_create(screen);
     lv_obj_set_scrollbar_mode(low_battery_popup_, LV_SCROLLBAR_MODE_OFF);
@@ -1008,6 +1081,11 @@ void LcdDisplay::SetupUI() {
     lv_obj_set_style_text_color(low_battery_label_, lv_color_white(), 0);
     lv_obj_center(low_battery_label_);
     lv_obj_add_flag(low_battery_popup_, LV_OBJ_FLAG_HIDDEN);
+
+    // Ensure status bars and text are always on top
+    if (top_bar_) lv_obj_move_foreground(top_bar_);
+    if (status_bar_) lv_obj_move_foreground(status_bar_);
+    if (bottom_bar_) lv_obj_move_foreground(bottom_bar_);
 }
 
 void LcdDisplay::SetPreviewImage(std::unique_ptr<LvglImage> image) {
@@ -1064,6 +1142,7 @@ void LcdDisplay::SetChatMessage(const char* role, const char* content) {
             lv_obj_add_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);
         } else if (!hide_subtitle_) {
             lv_obj_remove_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_move_foreground(bottom_bar_); // Bring text to front
         }
     }
 #if CONFIG_USE_MULTILINE_CHAT_MESSAGE
@@ -1088,81 +1167,79 @@ void LcdDisplay::ClearChatMessages() {
 #endif
 
 void LcdDisplay::SetEmotion(const char* emotion) {
-    if (!setup_ui_called_) {
-        ESP_LOGW(TAG, "SetEmotion('%s') called before SetupUI() - emotion will not be displayed!", emotion);
-    }
-    if (emoji_image_ == nullptr) {
-        if (setup_ui_called_) {
-            ESP_LOGW(TAG, "SetEmotion('%s') failed: emoji_image_ is nullptr (SetupUI() was called but emoji image not created)", emotion);
-        }
-        return;
-    }
-
-    auto emoji_collection = static_cast<LvglTheme*>(current_theme_)->emoji_collection();
-    auto image = emoji_collection != nullptr ? emoji_collection->GetEmojiImage(emotion) : nullptr;
-    if (image == nullptr) {
-        const char* utf8 = font_awesome_get_utf8(emotion);
-        if (utf8 != nullptr && emoji_label_ != nullptr) {
-            DisplayLockGuard lock(this);
-            if (gif_controller_) {
-                gif_controller_->Stop();
-                gif_controller_.reset();
-            }
-            lv_label_set_text(emoji_label_, utf8);
-            lv_obj_add_flag(emoji_image_, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_remove_flag(emoji_label_, LV_OBJ_FLAG_HIDDEN);
-        }
-        return;
-    }
+    if (!setup_ui_called_) return;
 
     DisplayLockGuard lock(this);
-    // Stop any running GIF animation in the same lock scope as setting new image
-    // to prevent LVGL from accessing freed image data between operations
-    if (gif_controller_) {
-        gif_controller_->Stop();
-        gif_controller_.reset();
-    }
-    if (image->IsGif()) {
-        // Create new GIF controller
-        gif_controller_ = std::make_unique<LvglGif>(image->image_dsc());
-        
-        if (gif_controller_->IsLoaded()) {
-            // Set up frame update callback
-            gif_controller_->SetFrameCallback([this]() {
-                lv_image_set_src(emoji_image_, gif_controller_->image_dsc());
-            });
-            
-            // Set initial frame and start animation
-            lv_image_set_src(emoji_image_, gif_controller_->image_dsc());
-            gif_controller_->Start();
-            
-            // Show GIF, hide others
-            lv_obj_add_flag(emoji_label_, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_remove_flag(emoji_image_, LV_OBJ_FLAG_HIDDEN);
-        } else {
-            ESP_LOGE(TAG, "Failed to load GIF for emotion: %s", emotion);
-            gif_controller_.reset();
+    if (strcmp(emotion, "neutral") == 0) {
+        // Idle mode: Hide GIF, show clock
+        if (background_gif_controller_) {
+            background_gif_controller_->Stop();
         }
-    } else {
-        lv_image_set_src(emoji_image_, image->image_dsc());
-        lv_obj_add_flag(emoji_label_, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_remove_flag(emoji_image_, LV_OBJ_FLAG_HIDDEN);
-    }
+        if (chat_bg_obj_) lv_obj_add_flag(chat_bg_obj_, LV_OBJ_FLAG_HIDDEN);
+        if (emoji_label_) lv_obj_add_flag(emoji_label_, LV_OBJ_FLAG_HIDDEN);
+        if (emoji_image_) lv_obj_add_flag(emoji_image_, LV_OBJ_FLAG_HIDDEN);
+        if (emoji_box_)   lv_obj_add_flag(emoji_box_, LV_OBJ_FLAG_HIDDEN);
+        
+        // Only hide bottom bar if it's idle AND there's no active text
+        const char* text = (chat_message_label_ != nullptr) ? lv_label_get_text(chat_message_label_) : nullptr;
+        if (text == nullptr || text[0] == '\0') {
+             if (bottom_bar_) lv_obj_add_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);
+        }
 
-#if CONFIG_USE_WECHAT_MESSAGE_STYLE
-    // In WeChat message style, if emotion is neutral, don't display it
-    uint32_t child_count = lv_obj_get_child_cnt(content_);
-    if (strcmp(emotion, "neutral") == 0 && child_count > 0) {
-        // Stop GIF animation if running
-        if (gif_controller_) {
-            gif_controller_->Stop();
-            gif_controller_.reset();
-        }
+        if (watch_face_)  watch_face_->Show();
+    } else {
+        // Conversation mode: Show GIF, hide clock
+        if (watch_face_)  watch_face_->Hide();
+        if (emoji_label_) lv_obj_add_flag(emoji_label_, LV_OBJ_FLAG_HIDDEN);
+        if (emoji_image_) lv_obj_add_flag(emoji_image_, LV_OBJ_FLAG_HIDDEN);
+        if (emoji_box_)   lv_obj_add_flag(emoji_box_, LV_OBJ_FLAG_HIDDEN);
         
-        lv_obj_add_flag(emoji_image_, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(emoji_label_, LV_OBJ_FLAG_HIDDEN);
+        if (chat_bg_obj_) {
+            lv_obj_remove_flag(chat_bg_obj_, LV_OBJ_FLAG_HIDDEN);
+            if (background_gif_controller_) background_gif_controller_->Start();
+        }
+
+        // "Radiating Glow" ring at screen edges when speaking
+        if (glow_obj_) {
+            if (strcmp(emotion, "speaking") == 0) {
+                lv_obj_remove_flag(glow_obj_, LV_OBJ_FLAG_HIDDEN);
+                // Bring glow ring to foreground so it sits above the GIF
+                lv_obj_move_foreground(glow_obj_);
+
+                // Create pulsing border opacity + hue-shifting color animation
+                if (lv_anim_get(glow_obj_, nullptr) == nullptr) {
+                    lv_anim_t a;
+                    lv_anim_init(&a);
+                    lv_anim_set_var(&a, glow_obj_);
+                    lv_anim_set_values(&a, LV_OPA_20, LV_OPA_80);  // border opacity pulse
+                    lv_anim_set_duration(&a, 900);
+                    lv_anim_set_playback_duration(&a, 900);
+                    lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+                    lv_anim_set_exec_cb(&a, [](void* var, int32_t v) {
+                        lv_obj_t* obj = (lv_obj_t*)var;
+                        // Animate border opacity (ring glow)
+                        lv_obj_set_style_border_opa(obj, (lv_opa_t)v, 0);
+                        // Continuously shift hue for chromatic glow
+                        struct timeval tv;
+                        gettimeofday(&tv, NULL);
+                        uint16_t hue = (uint16_t)((tv.tv_sec * 40 + tv.tv_usec / 25000) % 360);
+                        lv_obj_set_style_border_color(obj, lv_color_hsv_to_rgb(hue, 90, 100), 0);
+                    });
+                    lv_anim_start(&a);
+                }
+            } else {
+                lv_anim_delete(glow_obj_, nullptr);
+                lv_obj_set_style_border_opa(glow_obj_, LV_OPA_TRANSP, 0);
+                lv_obj_add_flag(glow_obj_, LV_OBJ_FLAG_HIDDEN);
+            }
+        }
+
+        // Always ensure bottom bar is visible if there is content during conversation
+        const char* text = (chat_message_label_ != nullptr) ? lv_label_get_text(chat_message_label_) : nullptr;
+        if (text != nullptr && text[0] != '\0' && !hide_subtitle_) {
+            if (bottom_bar_) lv_obj_remove_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);
+        }
     }
-#endif
 }
 
 void LcdDisplay::SetTheme(Theme* theme) {
@@ -1286,7 +1363,7 @@ void LcdDisplay::SetTheme(Theme* theme) {
 #else
     // Simple UI mode - just update the main chat message
     if (chat_message_label_ != nullptr) {
-        lv_obj_set_style_text_color(chat_message_label_, lvgl_theme->text_color(), 0);
+        lv_obj_set_style_text_color(chat_message_label_, lv_color_black(), 0);
     }
     
     if (emoji_label_ != nullptr) {
@@ -1295,8 +1372,7 @@ void LcdDisplay::SetTheme(Theme* theme) {
     
     // Update bottom bar background color with 50% opacity
     if (bottom_bar_ != nullptr) {
-        lv_obj_set_style_bg_opa(bottom_bar_, LV_OPA_50, 0);
-        lv_obj_set_style_bg_color(bottom_bar_, lvgl_theme->background_color(), 0);
+        lv_obj_set_style_bg_opa(bottom_bar_, LV_OPA_TRANSP, 0);
     }
 #endif
     

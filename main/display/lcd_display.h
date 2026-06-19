@@ -13,6 +13,7 @@
 
 #define PREVIEW_IMAGE_DURATION_MS 5000
 
+class WatchFace;
 
 class LcdDisplay : public LvglDisplay {
 protected:
@@ -32,6 +33,13 @@ protected:
     std::unique_ptr<LvglGif> gif_controller_ = nullptr;
     lv_obj_t* emoji_box_ = nullptr;
     lv_obj_t* chat_message_label_ = nullptr;
+    
+    lv_obj_t* chat_bg_obj_ = nullptr;
+    lv_obj_t* glow_obj_ = nullptr;
+    std::unique_ptr<LvglGif> background_gif_controller_ = nullptr;
+    WatchFace* watch_face_ = nullptr;
+    bool idle_mode_ = true;
+
     esp_timer_handle_t preview_timer_ = nullptr;
     std::unique_ptr<LvglImage> preview_image_cached_ = nullptr;
     bool hide_subtitle_ = false;  // Control whether to hide chat messages/subtitles
