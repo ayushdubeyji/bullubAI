@@ -94,7 +94,8 @@ public:
             AUDIO_I2S_GPIO_MIC_BCLK, 
             AUDIO_I2S_GPIO_MIC_WS, 
             AUDIO_I2S_GPIO_MIC_DIN,
-            I2S_STD_SLOT_LEFT
+            I2S_STD_SLOT_LEFT,
+            AUDIO_INPUT_REFERENCE
         );
         audio_codec_->SetInputGain(4.0);
     }

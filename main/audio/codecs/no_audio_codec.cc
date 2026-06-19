@@ -76,8 +76,13 @@ NoAudioCodecDuplex::NoAudioCodecDuplex(int input_sample_rate, int output_sample_
 }
 
 
-NoAudioCodecSimplex::NoAudioCodecSimplex(int input_sample_rate, int output_sample_rate, gpio_num_t spk_bclk, gpio_num_t spk_ws, gpio_num_t spk_dout, gpio_num_t mic_sck, gpio_num_t mic_ws, gpio_num_t mic_din) {
+NoAudioCodecSimplex::NoAudioCodecSimplex(int input_sample_rate, int output_sample_rate, gpio_num_t spk_bclk, gpio_num_t spk_ws, gpio_num_t spk_dout, gpio_num_t mic_sck, gpio_num_t mic_ws, gpio_num_t mic_din, bool input_reference) {
     duplex_ = false;
+    input_reference_ = input_reference;
+    if (input_reference_) {
+        ref_buffer_.resize(960 * 4);
+    }
+    input_channels_ = 1 + input_reference_;
     input_sample_rate_ = input_sample_rate;
     output_sample_rate_ = output_sample_rate;
 
@@ -145,8 +150,13 @@ NoAudioCodecSimplex::NoAudioCodecSimplex(int input_sample_rate, int output_sampl
     ESP_LOGI(TAG, "Simplex channels created");
 }
 
-NoAudioCodecSimplex::NoAudioCodecSimplex(int input_sample_rate, int output_sample_rate, gpio_num_t spk_bclk, gpio_num_t spk_ws, gpio_num_t spk_dout, i2s_std_slot_mask_t spk_slot_mask, gpio_num_t mic_sck, gpio_num_t mic_ws, gpio_num_t mic_din, i2s_std_slot_mask_t mic_slot_mask){
+NoAudioCodecSimplex::NoAudioCodecSimplex(int input_sample_rate, int output_sample_rate, gpio_num_t spk_bclk, gpio_num_t spk_ws, gpio_num_t spk_dout, i2s_std_slot_mask_t spk_slot_mask, gpio_num_t mic_sck, gpio_num_t mic_ws, gpio_num_t mic_din, i2s_std_slot_mask_t mic_slot_mask, bool input_reference){
     duplex_ = false;
+    input_reference_ = input_reference;
+    if (input_reference_) {
+        ref_buffer_.resize(960 * 4);
+    }
+    input_channels_ = 1 + input_reference_;
     input_sample_rate_ = input_sample_rate;
     output_sample_rate_ = output_sample_rate;
 
@@ -235,6 +245,24 @@ int NoAudioCodec::Write(const int16_t* data, int samples) {
 
     size_t bytes_written;
     ESP_ERROR_CHECK(i2s_channel_write(tx_handle_, buffer.data(), samples * sizeof(int32_t), &bytes_written, portMAX_DELAY));
+
+    if (input_reference_) {
+        if (write_pos_ - read_pos_ + samples > ref_buffer_.size()) {
+            assert(ref_buffer_.size() >= (size_t)samples);
+            // Write overflow, only keep the latest data
+            read_pos_ = write_pos_ + samples - ref_buffer_.size();
+        }
+        if (read_pos_ > 0) {
+            if (write_pos_ != read_pos_) {
+                memmove(ref_buffer_.data(), ref_buffer_.data() + read_pos_, (write_pos_ - read_pos_) * sizeof(int16_t));
+            }
+            write_pos_ -= read_pos_;
+            read_pos_ = 0;
+        }
+        memcpy(&ref_buffer_[write_pos_], data, samples * sizeof(int16_t));
+        write_pos_ += samples;
+    }
+
     return bytes_written / sizeof(int32_t);
 }
 
@@ -242,20 +270,49 @@ int NoAudioCodec::Read(int16_t* dest, int samples) {
     size_t bytes_read;
     constexpr uint32_t kReadTimeoutMs = 200;
 
-    std::vector<int32_t> bit32_buffer(samples);
-    if (i2s_channel_read(rx_handle_, bit32_buffer.data(), samples * sizeof(int32_t), &bytes_read, kReadTimeoutMs) != ESP_OK) {
-        return 0;
-    }
-
-    samples = bytes_read / sizeof(int32_t);
-    for (int i = 0; i < samples; i++) {
-        int32_t value = bit32_buffer[i] >> 12;
-        if (input_gain_ > 0) {
-            value = value * (int)input_gain_;
+    if (!input_reference_) {
+        std::vector<int32_t> bit32_buffer(samples);
+        if (i2s_channel_read(rx_handle_, bit32_buffer.data(), samples * sizeof(int32_t), &bytes_read, kReadTimeoutMs) != ESP_OK) {
+            return 0;
         }
-        dest[i] = (value > INT16_MAX) ? INT16_MAX : (value < -INT16_MAX) ? -INT16_MAX : (int16_t)value;
+
+        samples = bytes_read / sizeof(int32_t);
+        for (int i = 0; i < samples; i++) {
+            int32_t value = bit32_buffer[i] >> 12;
+            if (input_gain_ > 0) {
+                value = value * (int)input_gain_;
+            }
+            dest[i] = (value > INT16_MAX) ? INT16_MAX : (value < -INT16_MAX) ? -INT16_MAX : (int16_t)value;
+        }
+        return samples;
+    } else {
+        int size = samples / input_channels_;
+        std::vector<int32_t> bit32_buffer(size);
+        if (i2s_channel_read(rx_handle_, bit32_buffer.data(), size * sizeof(int32_t), &bytes_read, kReadTimeoutMs) != ESP_OK) {
+            return 0;
+        }
+
+        size = bytes_read / sizeof(int32_t);
+        int j = 0;
+        int i = 0;
+        while (i < samples && j < size) {
+            // mic data
+            int32_t value = bit32_buffer[j] >> 12;
+            if (input_gain_ > 0) {
+                value = value * (int)input_gain_;
+            }
+            dest[i++] = (value > INT16_MAX) ? INT16_MAX : (value < -INT16_MAX) ? -INT16_MAX : (int16_t)value;
+            j++;
+
+            // ref data
+            dest[i++] = read_pos_ < write_pos_ ? ref_buffer_[read_pos_++] : 0;
+        }
+
+        if (read_pos_ == write_pos_) {
+            read_pos_ = write_pos_ = 0;
+        }
+        return i;
     }
-    return samples;
 }
 
 void NoAudioCodec::EnableInput(bool enable) {

@@ -1166,6 +1166,45 @@ void LcdDisplay::ClearChatMessages() {
 }
 #endif
 
+void LcdDisplay::SetStatus(const char* status) {
+    LvglDisplay::SetStatus(status);
+
+    DisplayLockGuard lock(this);
+    if (glow_obj_ != nullptr) {
+        if (strcmp(status, Lang::Strings::SPEAKING) == 0) {
+            lv_obj_remove_flag(glow_obj_, LV_OBJ_FLAG_HIDDEN);
+            // Bring glow ring to foreground so it sits above the GIF
+            lv_obj_move_foreground(glow_obj_);
+
+            // Create pulsing border opacity + hue-shifting color animation
+            if (lv_anim_get(glow_obj_, nullptr) == nullptr) {
+                lv_anim_t a;
+                lv_anim_init(&a);
+                lv_anim_set_var(&a, glow_obj_);
+                lv_anim_set_values(&a, LV_OPA_20, LV_OPA_80);  // border opacity pulse
+                lv_anim_set_duration(&a, 900);
+                lv_anim_set_playback_duration(&a, 900);
+                lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+                lv_anim_set_exec_cb(&a, [](void* var, int32_t v) {
+                    lv_obj_t* obj = (lv_obj_t*)var;
+                    // Animate border opacity (ring glow)
+                    lv_obj_set_style_border_opa(obj, (lv_opa_t)v, 0);
+                    // Continuously shift hue for chromatic glow
+                    struct timeval tv;
+                    gettimeofday(&tv, NULL);
+                    uint16_t hue = (uint16_t)((tv.tv_sec * 40 + tv.tv_usec / 25000) % 360);
+                    lv_obj_set_style_border_color(obj, lv_color_hsv_to_rgb(hue, 90, 100), 0);
+                });
+                lv_anim_start(&a);
+            }
+        } else {
+            lv_anim_delete(glow_obj_, nullptr);
+            lv_obj_set_style_border_opa(glow_obj_, LV_OPA_TRANSP, 0);
+            lv_obj_add_flag(glow_obj_, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+}
+
 void LcdDisplay::SetEmotion(const char* emotion) {
     if (!setup_ui_called_) return;
 
@@ -1197,41 +1236,6 @@ void LcdDisplay::SetEmotion(const char* emotion) {
         if (chat_bg_obj_) {
             lv_obj_remove_flag(chat_bg_obj_, LV_OBJ_FLAG_HIDDEN);
             if (background_gif_controller_) background_gif_controller_->Start();
-        }
-
-        // "Radiating Glow" ring at screen edges when speaking
-        if (glow_obj_) {
-            if (strcmp(emotion, "speaking") == 0) {
-                lv_obj_remove_flag(glow_obj_, LV_OBJ_FLAG_HIDDEN);
-                // Bring glow ring to foreground so it sits above the GIF
-                lv_obj_move_foreground(glow_obj_);
-
-                // Create pulsing border opacity + hue-shifting color animation
-                if (lv_anim_get(glow_obj_, nullptr) == nullptr) {
-                    lv_anim_t a;
-                    lv_anim_init(&a);
-                    lv_anim_set_var(&a, glow_obj_);
-                    lv_anim_set_values(&a, LV_OPA_20, LV_OPA_80);  // border opacity pulse
-                    lv_anim_set_duration(&a, 900);
-                    lv_anim_set_playback_duration(&a, 900);
-                    lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
-                    lv_anim_set_exec_cb(&a, [](void* var, int32_t v) {
-                        lv_obj_t* obj = (lv_obj_t*)var;
-                        // Animate border opacity (ring glow)
-                        lv_obj_set_style_border_opa(obj, (lv_opa_t)v, 0);
-                        // Continuously shift hue for chromatic glow
-                        struct timeval tv;
-                        gettimeofday(&tv, NULL);
-                        uint16_t hue = (uint16_t)((tv.tv_sec * 40 + tv.tv_usec / 25000) % 360);
-                        lv_obj_set_style_border_color(obj, lv_color_hsv_to_rgb(hue, 90, 100), 0);
-                    });
-                    lv_anim_start(&a);
-                }
-            } else {
-                lv_anim_delete(glow_obj_, nullptr);
-                lv_obj_set_style_border_opa(glow_obj_, LV_OPA_TRANSP, 0);
-                lv_obj_add_flag(glow_obj_, LV_OBJ_FLAG_HIDDEN);
-            }
         }
 
         // Always ensure bottom bar is visible if there is content during conversation
